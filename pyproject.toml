@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "md-agent-local"
+version = "0.1.0a4"
+description = "Local Ollama and GROMACS trajectory analysis for Windows and WSL Ubuntu"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+md-agent = "md_agent:main"
+md-agent-demo = "md_agent_demo.__main__:main"
+
+[tool.setuptools]
+py-modules = ["md_agent"]
+packages = ["md_agent_demo"]
+package-dir = {md_agent_demo = "examples/public_rmsd"}
+include-package-data = false

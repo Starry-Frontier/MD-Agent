@@ -1,0 +1,77 @@
+name: MD-Agent CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tracked files and public source archive
+        run: python3 -I tools/release.py --tracked --source-zip "$RUNNER_TEMP/source.zip"
+      - name: Check credentials in Git history and the current tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --log-opts=--all --redact=100 --ignore-gitleaks-allow .
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 --ignore-gitleaks-allow .
+
+  test:
+    needs: review
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            python: '3.12'
+          - os: ubuntu-24.04
+            python: '3.12'
+          - os: ubuntu-24.04
+            python: '3.13'
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and inspect the wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python -I tools/release.py --wheel-dir dist
+      - name: Install the inspected wheel without network access
+        run: python -m pip install --no-index --no-deps --pre --find-links dist md-agent-local
+      - name: Check dependencies
+        run: python -m pip check
+      - name: Check CLI
+        run: md-agent --help
+      - name: Check demo CLI
+        run: md-agent-demo --help
+      - name: Test installed modules
+        run: python -I -B -m unittest discover -s tests -v
+      - name: Check synthetic trajectory with real GROMACS
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gromacs
+          python -I tests/gromacs_smoke.py
